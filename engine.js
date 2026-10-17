@@ -56,6 +56,8 @@
         const steps = [{ key: 'pay', type: 'in', label: 'Paycheck arrives', amount, order: 0 }];
         const add = (item) => {
           if (item.months && item.months.indexOf(monthNum(d)) === -1) return;
+          if (item.from && d < item.from) return;
+          if (item.until && d > item.until) return;
           if (matches(plan.skip, d, who, item.key)) return;
           steps.push({ key: item.key, type: 'out', label: item.label, amount: item.amount, order: item.order || 50, hint: item.hint, confirm: !!item.confirm, cat: item.cat, card: item.card });
         };
