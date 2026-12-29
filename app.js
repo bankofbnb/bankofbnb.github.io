@@ -222,7 +222,212 @@
       if (!ok) return;
     }
     await mutate(st => { st.done[evId] = st.done[evId] || {}; if (was) delete st.done[evId][key]; else st.done[evId][key] = true; }, (was ? 'Untick ' : 'Tick ') + key + ' ' + evId);
-    if (!was) { const p = B.eventProgress(state, ev); toast(p.complete ? 'All done for ' + B.nice(ev.date) + '.' : 'Done. ' + (p.total - p.done) + ' to go.'); }
+    if (!was) { const p = B.eventProgress(state, ev); if (s.type === 'save') celebrate('Woohoo!', money(s.amount) + ' added to savings!'); else if (p.complete) celebrate('Woohoo!', 'All done for ' + B.nice(ev.date) + '!'); else if (s.big) celebrate('Woohoo!', s.label.replace(/^[^A-Za-z]+/, '') + ' done!'); toast(p.complete ? 'All done for ' + B.nice(ev.date) + '.' : 'Done. ' + (p.total - p.done) + ' to go.'); }
+  }
+
+
+  // ---------- charts ----------
+  let chWho = 'Both', chView = 'all', chSpan = 6, chMonth = null, chSlice = null, chSeries = null;
+  const CH_W = 340, CH_H = 190, CH_PAD = { l: 8, r: 8, t: 16, b: 24 };
+  function moneyFont(n, max) { const v = Math.max(0, Number(n) || 0); return Math.round(Math.min(max || 74, 40 + Math.sqrt(v) / 3.6)); }
+  function stripEmoji(s) { return String(s || '').replace(/^[\s\p{Extended_Pictographic}\u200d\ufe0f]+/u, '').trim(); }
+  function chWindow() {
+    const t = today();
+    const first = events.length ? events[0].date : t, last = events.length ? events[events.length - 1].date : t;
+    let a = chView === 'future' ? t : B.addMonths(t, -chSpan), b = chView === 'past' ? t : B.addMonths(t, chSpan);
+    if (a < first) a = first; if (b > last) b = last; if (b < a) b = a;
+    return { a, b, t };
+  }
+  function savingsSeries(who) {
+    let run = 0; const pts = [];
+    for (const ev of events) {
+      if (ev.kind === 'note') continue;
+      let v;
+      if (who === 'Both') v = ev.savings;
+      else if (plan.people[who] && plan.people[who].leftover === 'save') { ev.steps.forEach(s => { if (s.type === 'save' && ev.who === who) run += s.amount; }); v = run; }
+      else v = ev.balances ? Math.max(0, ev.balances[who] || 0) : 0;
+      pts.push({ d: ev.date, v });
+    }
+    return pts;
+  }
+  function seriesTitle(who) { return who === 'Both' ? 'Savings together' : plan.people[who] && plan.people[who].leftover === 'save' ? who + '’s savings' : who + '’s account (rent money)'; }
+  function areaChart(pts, w, opts) {
+    opts = opts || {};
+    const { a, b, t } = w;
+    let win = pts.filter(p => p.d >= a && p.d <= b);
+    const before = pts.filter(p => p.d < a).slice(-1)[0];
+    win.unshift({ d: a, v: before ? before.v : (win[0] ? win[0].v : 0) });
+    const lastPt = win[win.length - 1]; if (lastPt.d < b) win.push({ d: b, v: lastPt.v });
+    const W = opts.w || CH_W, H = opts.h || CH_H, P = opts.pad || CH_PAD;
+    const ta = B.parse(a).getTime(), tb = Math.max(B.parse(b).getTime(), ta + 86400000);
+    const max = Math.max(100, ...win.map(p => p.v)) * 1.12;
+    const X = d => P.l + (B.parse(d).getTime() - ta) / (tb - ta) * (W - P.l - P.r);
+    const Y = v => H - P.b - v / max * (H - P.t - P.b);
+    // step-like path (money moves on paydays)
+    const pathOf = arr => arr.map((p, i) => (i ? 'H' + X(p.d).toFixed(1) + 'V' + Y(p.v).toFixed(1) : 'M' + X(p.d).toFixed(1) + ',' + Y(p.v).toFixed(1))).join('');
+    const past = win.filter(p => p.d <= t), fut = win.filter(p => p.d >= t);
+    if (past.length && fut.length && past[past.length - 1].d < t) { const v = past[past.length - 1].v; past.push({ d: t, v }); fut.unshift({ d: t, v }); }
+    const area = pathOf(win) + 'V' + (H - P.b) + 'H' + X(win[0].d).toFixed(1) + 'Z';
+    const id = 'g' + Math.random().toString(36).slice(2, 7);
+    let s = '<svg class="ch-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(opts.label || 'Savings chart') + '">' +
+      '<defs><linearGradient id="' + id + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--c-save)" stop-opacity=".45"/><stop offset="1" stop-color="var(--c-save)" stop-opacity="0"/></linearGradient></defs>';
+    if (!opts.mini) for (let i = 1; i <= 3; i++) { const yy = P.t + (H - P.t - P.b) * i / 4; s += '<line class="ch-grid" x1="' + P.l + '" x2="' + (W - P.r) + '" y1="' + yy + '" y2="' + yy + '"/>'; }
+    s += '<path class="ch-area" d="' + area + '" fill="url(#' + id + ')"/>';
+    if (past.length > 1) s += '<path class="ch-line" d="' + pathOf(past) + '"/>';
+    if (fut.length > 1) s += '<path class="ch-line future" d="' + pathOf(fut) + '"/>';
+    if (t >= a && t <= b) s += '<line class="ch-today" x1="' + X(t) + '" x2="' + X(t) + '" y1="' + (P.t - 6) + '" y2="' + (H - P.b) + '"/><text class="ch-today-t" x="' + X(t) + '" y="' + (P.t - 8) + '" text-anchor="middle">Today</text>';
+    if (!opts.mini) {
+      // month ticks
+      const m0 = B.month(a); let k = 0;
+      for (let m = m0; m <= B.month(b); m = B.month(B.addMonths(m + '-01', 1)), k++) {
+        const d = m + '-01'; if (d < a) continue;
+        const span = (tb - ta) / 86400000; if (span > 200 && k % 2) continue;
+        s += '<text class="ch-tick" x="' + X(d) + '" y="' + (H - 6) + '" text-anchor="middle">' + B.monthName(m).slice(0, 3) + '</text>';
+      }
+      s += '<g class="ch-scrub" hidden><line class="ch-scrub-l" y1="' + P.t + '" y2="' + (H - P.b) + '"/><circle r="6" class="ch-dot"/></g>';
+      s += '<rect class="ch-hit" x="0" y="0" width="' + W + '" height="' + H + '" fill="transparent" data-chart="area"/>';
+      chSeries = { win, X, Y, W, ta, tb, P };
+    } else {
+      const e = win[win.length - 1]; s += '<circle r="4" class="ch-dot" cx="' + X(e.d) + '" cy="' + Y(e.v) + '"/>';
+    }
+    return s + '</svg>';
+  }
+  function monthTotals(w, who) {
+    const out = {};
+    for (let m = B.month(w.a); m <= B.month(w.b); m = B.month(B.addMonths(m + '-01', 1))) out[m] = { m, inn: 0, out: 0, save: 0, items: {} };
+    for (const ev of events) {
+      if (ev.kind === 'note') continue;
+      const m = B.month(ev.date); if (!out[m]) continue;
+      if (who !== 'Both' && ev.who !== who) continue;
+      for (const s of ev.steps) {
+        if (s.type === 'in') out[m].inn += s.amount;
+        else if (s.type === 'out' || s.type === 'save') {
+          if (s.type === 'out') out[m].out += s.amount; else out[m].save += s.amount;
+          const key = s.type === 'save' ? 'Savings' : stripEmoji(s.label).replace(/\s*\(.*\)$/, '');
+          out[m].items[key] = (out[m].items[key] || 0) + s.amount;
+        }
+      }
+    }
+    return Object.values(out);
+  }
+  function barChart(months, t) {
+    const gw = 46, H = 200, P = { t: 14, b: 26 };
+    const W = Math.max(CH_W, months.length * gw + 16);
+    const max = Math.max(100, ...months.map(m => Math.max(m.inn, m.out + m.save))) * 1.08;
+    const Y = v => H - P.b - v / max * (H - P.t - P.b);
+    let s = '<svg class="ch-svg" viewBox="0 0 ' + W + ' ' + H + '" style="width:' + W + 'px;max-width:none" role="img" aria-label="Money in and out by month">';
+    months.forEach((m, i) => {
+      const x = 8 + i * gw + (W - 16 - months.length * gw) / 2;
+      const sel = m.m === chMonth, fut = m.m > B.month(t);
+      s += '<g class="ch-bar' + (sel ? ' sel' : '') + (fut ? ' fut' : '') + '" data-month="' + m.m + '" style="--i:' + i + '">' +
+        '<rect class="ch-bar-bg" x="' + (x + 2) + '" y="' + (P.t - 6) + '" width="' + (gw - 4) + '" height="' + (H - P.t - P.b + 10) + '" rx="10"/>' +
+        '<rect class="b-in" x="' + (x + 8) + '" y="' + Y(m.inn) + '" width="13" height="' + (H - P.b - Y(m.inn)) + '" rx="4"/>' +
+        '<rect class="b-out" x="' + (x + 24) + '" y="' + Y(m.out) + '" width="13" height="' + (H - P.b - Y(m.out)) + '" rx="4"/>' +
+        '<rect class="b-save" x="' + (x + 24) + '" y="' + Y(m.out + m.save) + '" width="13" height="' + Math.max(0, Y(m.out) - Y(m.out + m.save)) + '" rx="4"/>' +
+        '<text class="ch-tick' + (sel ? ' sel' : '') + '" x="' + (x + gw / 2) + '" y="' + (H - 8) + '" text-anchor="middle">' + B.monthName(m.m).slice(0, 3) + '</text></g>';
+    });
+    return s + '</svg>';
+  }
+  const DONUT_COLORS = ['var(--c-save)', '#5a73ff', '#ff7a9a', '#ffb648', '#2ec4b6', '#a879ff', '#ff6b6b', '#8a93b8'];
+  function donut(m) {
+    let items = Object.entries(m.items).sort((x, y) => (x[0] === 'Savings' ? -1 : y[0] === 'Savings' ? 1 : y[1] - x[1]));
+    if (items.length > 8) { const rest = items.slice(7).reduce((t, x) => t + x[1], 0); items = items.slice(0, 7).concat([['Other', rest]]); }
+    const total = items.reduce((t, x) => t + x[1], 0);
+    if (!total) return '<p class="muted">Nothing planned for this month.</p>';
+    const R = 70, r = 46, C = 90; let ang = -Math.PI / 2, s = '<svg class="ch-donut" viewBox="0 0 180 180" role="img" aria-label="Where the money goes">';
+    const pt = (rad, a) => (C + rad * Math.cos(a)).toFixed(2) + ',' + (C + rad * Math.sin(a)).toFixed(2);
+    items.forEach((it, i) => {
+      const frac = it[1] / total, a2 = ang + frac * Math.PI * 2 - (items.length > 1 ? 0.012 : 0.0001);
+      const big = frac > 0.5 ? 1 : 0, on = chSlice === it[0];
+      const mid = (ang + a2) / 2, off = on ? 6 : 0, dx = (Math.cos(mid) * off).toFixed(1), dy = (Math.sin(mid) * off).toFixed(1);
+      s += '<path class="ch-slice' + (on ? ' on' : '') + (chSlice && !on ? ' dim' : '') + '" data-slice="' + esc(it[0]) + '" transform="translate(' + dx + ' ' + dy + ')" fill="' + DONUT_COLORS[i] + '" d="M' + pt(R, ang) + 'A' + R + ',' + R + ' 0 ' + big + ' 1 ' + pt(R, a2) + 'L' + pt(r, a2) + 'A' + r + ',' + r + ' 0 ' + big + ' 0 ' + pt(r, ang) + 'Z"/>';
+      ang += frac * Math.PI * 2;
+    });
+    const sel = items.find(x => x[0] === chSlice);
+    s += '<text class="ch-dn-k" x="90" y="80" text-anchor="middle">' + esc(sel ? sel[0].slice(0, 16) : 'Planned') + '</text><text class="ch-dn-v" x="90" y="104" text-anchor="middle">' + money(sel ? sel[1] : total) + '</text>' + (sel ? '<text class="ch-dn-k" x="90" y="122" text-anchor="middle">' + Math.round(sel[1] / total * 100) + '%</text>' : '') + '</svg>';
+    s += '<ul class="ch-legend">' + items.map((it, i) => '<li><button type="button" data-slice="' + esc(it[0]) + '" class="' + (chSlice === it[0] ? 'on' : '') + '"><i style="background:' + DONUT_COLORS[i] + '"></i><span>' + esc(it[0]) + '</span><b>' + money(it[1]) + '</b></button></li>').join('') + '</ul>';
+    return s;
+  }
+  function viewCharts() {
+    const w = chWindow(), t = w.t;
+    const pts = savingsSeries(chWho);
+    const nowV = (pts.filter(p => p.d <= t).slice(-1)[0] || { v: 0 }).v;
+    const endV = (pts.filter(p => p.d <= w.b).slice(-1)[0] || { v: 0 }).v;
+    const startV = (pts.filter(p => p.d <= w.a).slice(-1)[0] || { v: 0 }).v;
+    const seg = (name, val, cur, label) => '<button type="button" data-ch="' + name + '" data-val="' + esc(val) + '" aria-pressed="' + (String(cur) === String(val)) + '">' + esc(label) + '</button>';
+    let h = '<section><h1>Charts</h1><p class="lead">Your money, past and future.</p></section>';
+    h += '<section class="card ch-filters">' +
+      '<div class="seg" role="group" aria-label="Who">' + ['Both'].concat(Object.keys(plan.people)).map(x => seg('who', x, chWho, x)).join('') + '</div>' +
+      '<div class="seg" role="group" aria-label="Time">' + seg('view', 'past', chView, 'Past') + seg('view', 'all', chView, 'Past + future') + seg('view', 'future', chView, 'Future') + '</div>' +
+      '<div class="seg" role="group" aria-label="How far">' + seg('span', 3, chSpan, '3 months') + seg('span', 6, chSpan, '6 months') + seg('span', 12, chSpan, '1 year') + '</div></section>';
+    const headV = chView === 'past' ? nowV : endV;
+    const headK = chView === 'past' ? 'Today' : 'By ' + B.nice(w.b, false);
+    const delta = headV - startV;
+    h += '<section class="card ch-card"><div class="ch-head"><div><span class="k">' + esc(seriesTitle(chWho)) + '</span><span class="ch-big" id="chBig" style="font-size:' + moneyFont(headV, 60) + 'px">' + money(headV) + '</span><span class="s" id="chSub">' + esc(headK) + (delta > 0 ? ' · <b class="up">+' + money(delta) + '</b> since ' + esc(B.nice(w.a, false)) : '') + '</span></div></div>' +
+      '<div class="ch-wrap">' + areaChart(pts, w, { label: seriesTitle(chWho) }) + '<div class="ch-tip" id="chTip" hidden></div></div>' +
+      '<p class="small muted ch-legend-line"><span class="lg solid"></span>So far <span class="lg dash"></span>Planned · drag across the chart</p></section>';
+    const months = monthTotals(w, chWho);
+    if (!chMonth || !months.some(m => m.m === chMonth)) chMonth = (months.find(m => m.m === B.month(t)) || months[0] || {}).m;
+    h += '<section class="card ch-card"><h2>In and out each month</h2><p class="small muted" style="margin:-6px 0 8px"><span class="lg-dot" style="background:var(--c-in)"></span>Paychecks <span class="lg-dot" style="background:var(--c-out)"></span>Bills <span class="lg-dot" style="background:var(--c-save)"></span>Saved · tap a month</p>' +
+      '<div class="ch-scroll" id="chBars">' + barChart(months, t) + '</div></section>';
+    const sel = months.find(m => m.m === chMonth);
+    if (sel) h += '<section class="card ch-card"><div class="row"><h2>Where it goes</h2><span class="chip">' + esc(B.monthName(sel.m)) + (sel.m > B.month(t) ? ' · planned' : '') + '</span></div>' +
+      '<div class="ch-mini-stats"><div><span>In</span><b>' + money(sel.inn) + '</b></div><div><span>Bills</span><b>' + money(sel.out) + '</b></div><div><span>Saved</span><b class="up">' + money(sel.save) + '</b></div></div>' +
+      '<div class="ch-donut-wrap">' + donut(sel) + '</div></section>';
+    return h;
+  }
+  function afterChartsRender() {
+    const sc = $('#chBars'); if (!sc) return;
+    const selEl = sc.querySelector('.ch-bar.sel'); if (selEl) { const r = selEl.getBBox ? selEl.getBBox() : null; if (r) sc.scrollLeft = Math.max(0, r.x - sc.clientWidth / 2 + r.width / 2); }
+  }
+  function scrubAt(clientX, svg) {
+    if (!chSeries) return;
+    const box = svg.getBoundingClientRect(); const x = (clientX - box.left) / box.width * chSeries.W;
+    const tt = chSeries.ta + (x - chSeries.P.l) / (chSeries.W - chSeries.P.l - chSeries.P.r) * (chSeries.tb - chSeries.ta);
+    let p = chSeries.win[0]; for (const q of chSeries.win) if (B.parse(q.d).getTime() <= tt) p = q;
+    const g = svg.querySelector('.ch-scrub'); g.hidden = false; g.removeAttribute('hidden');
+    const px = Math.max(chSeries.P.l, Math.min(chSeries.W - chSeries.P.r, x));
+    g.querySelector('line').setAttribute('x1', px); g.querySelector('line').setAttribute('x2', px);
+    const c = g.querySelector('circle'); c.setAttribute('cx', px); c.setAttribute('cy', chSeries.Y(p.v));
+    const d = B.iso ? B.iso(new Date(Math.min(Math.max(tt, chSeries.ta), chSeries.tb))) : p.d;
+    const tip = $('#chTip'); tip.hidden = false;
+    tip.innerHTML = '<b>' + money(p.v) + '</b><span>' + esc(B.nice(d, false)) + (d > today() ? ' · planned' : '') + '</span>';
+    tip.style.left = Math.max(8, Math.min(box.width - 128, px / chSeries.W * box.width - 60)) + 'px';
+    const big = $('#chBig'); if (big) { big.textContent = money(p.v); big.style.fontSize = moneyFont(p.v, 60) + 'px'; }
+  }
+  document.addEventListener('pointerdown', (e) => { const hit = e.target.closest && e.target.closest('[data-chart="area"]'); if (!hit) return; const svg = hit.ownerSVGElement; scrubAt(e.clientX, svg); try { hit.setPointerCapture(e.pointerId); } catch (x) { } });
+  document.addEventListener('pointermove', (e) => { const hit = e.target.closest && e.target.closest('[data-chart="area"]'); if (!hit || !(e.buttons || e.pointerType === 'mouse')) return; scrubAt(e.clientX, hit.ownerSVGElement); });
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('[data-month], [data-slice], [data-ch]'); if (!b || tab !== 'charts') return;
+    if (b.dataset.ch === 'who') chWho = b.dataset.val;
+    else if (b.dataset.ch === 'view') chView = b.dataset.val;
+    else if (b.dataset.ch === 'span') chSpan = Number(b.dataset.val);
+    else if (b.dataset.month) { chMonth = b.dataset.month; chSlice = null; }
+    else if (b.dataset.slice) chSlice = chSlice === b.dataset.slice ? null : b.dataset.slice;
+    const y = window.scrollY, sl = ($('#chBars') || {}).scrollLeft; render(); window.scrollTo(0, y); if (b.dataset.month && $('#chBars')) $('#chBars').scrollLeft = sl;
+  });
+
+  // ---------- celebration ----------
+  function celebrate(title, sub) {
+    const old = document.getElementById('party'); if (old) old.remove();
+    const wrap = document.createElement('div'); wrap.id = 'party'; wrap.setAttribute('aria-hidden', 'true');
+    wrap.innerHTML = '<canvas></canvas><div class="party-text"><b>' + esc(title || 'Woohoo!') + '</b>' + (sub ? '<span>' + esc(sub) + '</span>' : '') + '</div>';
+    for (let i = 0; i < 12; i++) { const bl = document.createElement('i'); bl.className = 'balloon'; bl.style.setProperty('--x', (4 + Math.random() * 88) + 'vw'); bl.style.setProperty('--d', (2.6 + Math.random() * 1.6) + 's'); bl.style.setProperty('--delay', (Math.random() * 0.7) + 's'); bl.style.setProperty('--h', Math.floor(Math.random() * 360)); bl.style.setProperty('--sway', (Math.random() * 40 - 20) + 'px'); wrap.appendChild(bl); }
+    document.body.appendChild(wrap);
+    if (navigator.vibrate) try { navigator.vibrate([30, 40, 60]); } catch (e) { }
+    const cv = wrap.querySelector('canvas'), dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = cv.width = innerWidth * dpr, H = cv.height = innerHeight * dpr; const ctx = cv.getContext('2d');
+    const cols = ['#d9f46e', '#5a73ff', '#ff7a9a', '#ffb648', '#2ec4b6', '#a879ff', '#ffffff'];
+    const parts = [];
+    for (let i = 0; i < 220; i++) { const fromLeft = i % 2 === 0; parts.push({ x: fromLeft ? 0 : W, y: H * (0.55 + Math.random() * 0.3), vx: (fromLeft ? 1 : -1) * (6 + Math.random() * 12) * dpr, vy: -(10 + Math.random() * 16) * dpr, w: (6 + Math.random() * 7) * dpr, h: (8 + Math.random() * 10) * dpr, r: Math.random() * 6, vr: Math.random() * 0.3 - 0.15, c: cols[i % cols.length], round: Math.random() < 0.25 }); }
+    const start = performance.now();
+    (function frame(now) {
+      const el = now - start; ctx.clearRect(0, 0, W, H);
+      for (const p of parts) { p.vy += 0.42 * dpr; p.vx *= 0.985; p.x += p.vx; p.y += p.vy; p.r += p.vr; ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.globalAlpha = Math.max(0, 1 - Math.max(0, el - 2400) / 900); ctx.fillStyle = p.c; if (p.round) { ctx.beginPath(); ctx.arc(0, 0, p.w / 2, 0, 7); ctx.fill(); } else ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * Math.abs(Math.cos(p.r * 2))); ctx.restore(); }
+      if (el < 3300) requestAnimationFrame(frame);
+    })(start);
+    setTimeout(() => wrap.classList.add('out'), 3600);
+    setTimeout(() => wrap.remove(), 4300);
   }
 
   // ---------- views ----------
@@ -250,10 +455,11 @@
     // stats
     const pc = sum.cards;
     h += '<section class="section"><h3>This month · ' + esc(B.monthName(sum.month)) + '</h3><div class="stats">' +
-      '<div class="stat"><span class="k">Saved so far</span><span class="v">' + money(sum.savingsDone) + '</span><span class="s">Plan: ' + money(sum.savingsPlannedByMonthEnd) + ' by month end</span></div>' +
+      '<div class="stat"><span class="k">Saved so far</span><span class="v" style="font-size:' + moneyFont(sum.savingsDone, 74) + 'px">' + money(sum.savingsDone) + '</span><span class="s">Plan: ' + money(sum.savingsPlannedByMonthEnd) + ' by month end</span></div>' +
       Object.keys(pc).map(w => '<div class="stat"><span class="k">' + esc(w) + '\'s card</span><span class="v" style="color:' + (pc[w].owed > pc[w].line ? 'var(--bad)' : 'inherit') + '">' + money(Math.max(0, pc[w].owed)) + '</span><span class="s">' + (pc[w].owed > pc[w].line ? 'Over the ' + money(pc[w].line) + ' line' : money(pc[w].room) + ' room under ' + money(pc[w].line)) + '</span></div>').join('') +
       '</div></section>';
-    h += '<section class="card stack"><h3>Budgets left this month</h3>' + sum.budgets.map(budgetMeter).join('') + '<button type="button" class="btn secondary" data-go="spend">Log spending</button></section>';
+    { const w = { a: B.addMonths(t, -3), b: B.addMonths(t, 3), t }; if (events.length && w.a < events[0].date) w.a = events[0].date; const pts = savingsSeries('Both'); const in90 = (pts.filter(p => p.d <= w.b).slice(-1)[0] || { v: 0 }).v;
+      h += '<section class="card ch-card ch-teaser" data-go="charts"><div class="row"><h3>Savings journey</h3><span class="chip good">' + money(in90) + ' by ' + esc(B.nice(w.b, false)) + '</span></div>' + areaChart(pts, w, { mini: true, w: 340, h: 110, pad: { l: 4, r: 8, t: 18, b: 6 }, label: 'Savings, 3 months back and ahead' }) + '<span class="btn ghost small">Open charts →</span></section>'; }
 
     // this week's notes
     const soon = events.filter(ev => ev.kind === 'note' && daysUntil(ev.date) >= 0 && daysUntil(ev.date) <= 21);
@@ -576,6 +782,7 @@
     else if (tab === 'cards') v.innerHTML = viewCards();
     else if (tab === 'settings') v.innerHTML = viewSettings();
     else if (tab === 'trip') v.innerHTML = viewTrip();
+    else if (tab === 'charts') { v.innerHTML = viewCharts(); afterChartsRender(); }
     else v.innerHTML = viewToday();
   }
 
@@ -695,7 +902,7 @@
   function showSplash() {
     const el = $('#splash'); if (!el || !plan || !events.length || tab === 'setup') return;
     const pick = pepPick();
-    const nm = Object.keys(plan.people || {}); $('#splashNames').textContent = nm.length === 2 ? nm[0] + ' & ' + nm[1] : 'You two'; const bg = $('#splashBig'); bg.textContent = pick.big; bg.classList.toggle('words', !!pick.words); $('#splashMsg').textContent = pick.msg;
+    const nm = Object.keys(plan.people || {}); $('#splashNames').textContent = nm.length === 2 ? nm[0] + ' & ' + nm[1] : 'You two'; const bg = $('#splashBig'); bg.textContent = pick.big; bg.classList.toggle('words', !!pick.words); bg.style.fontSize = (!pick.words && /^\$/.test(pick.big)) ? moneyFont(Number(pick.big.replace(/[^0-9.]/g, '')), 66) + 'px' : ''; $('#splashMsg').textContent = pick.msg;
     $('#splashHint').textContent = 'Tap to keep this open';
     splashHeld = false; el.classList.remove('out', 'held'); el.hidden = false;
     const bar = $('#splashBar'); bar.style.animation = 'none'; void bar.offsetWidth; bar.style.animation = '';
