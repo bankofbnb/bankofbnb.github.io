@@ -468,3 +468,26 @@ input[type=text], input[type=number], input[type=date], input[type=password], in
 .event-head { flex-wrap: nowrap; }
 .event-head > div:last-child { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; }
 .event-head .pay-in { font-size: 26px; margin-top: 0 !important; }
+
+/* Opening pep talk */
+.splash { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: rgba(18,21,40,.35); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); animation: splashIn .4s ease both; }
+.splash.out { animation: splashOut .45s ease both; }
+.splash-card { width: min(360px, 100%); text-align: center; color: #fff; background: var(--hero); border-radius: 30px; padding: 30px 24px 22px; box-shadow: 0 30px 80px rgba(20,30,110,.45), inset 0 1px 0 rgba(255,255,255,.25); position: relative; overflow: hidden; animation: splashPop .55s cubic-bezier(.2,1.3,.4,1) both; }
+.splash-card::before { content: ""; position: absolute; width: 260px; height: 260px; right: -90px; top: -110px; border-radius: 50%; background: radial-gradient(circle, rgba(217,244,110,.45), transparent 65%); }
+.splash-art { font-size: 40px; display: flex; justify-content: center; gap: 6px; margin-bottom: 10px; }
+.splash-art span { display: inline-block; animation: floaty 2.4s ease-in-out infinite; }
+.splash-art span:nth-child(2) { animation-delay: .3s; } .splash-art span:nth-child(3) { animation-delay: .6s; }
+.splash-names { font-family: var(--serif); font-style: italic; font-size: 22px; margin: 0 0 6px; opacity: .9; }
+.splash-big { font-family: var(--dot); font-weight: 900; font-size: 52px; line-height: 1.05; margin: 4px 0 10px; color: var(--lime); letter-spacing: -1px; }
+.splash-msg { font-family: var(--display); font-weight: 700; font-size: 19px; line-height: 1.35; margin: 0 0 16px; }
+.splash-hint { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; opacity: .7; margin: 0 0 10px; }
+.splash-timer { height: 4px; border-radius: 4px; background: rgba(255,255,255,.2); overflow: hidden; }
+.splash-timer i { display: block; height: 100%; background: var(--lime); transform-origin: left; animation: splashBar 3s linear both; }
+.splash.held .splash-timer i { animation-play-state: paused; opacity: .35; }
+@keyframes splashIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes splashOut { to { opacity: 0; transform: scale(1.03); } }
+@keyframes splashPop { from { opacity: 0; transform: translateY(24px) scale(.92); } to { opacity: 1; transform: none; } }
+@keyframes splashBar { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@keyframes floaty { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .splash, .splash-card, .splash-art span { animation: none; } }
+.splash-big.words { font-family: var(--serif); font-style: italic; font-weight: 400; font-size: 44px; letter-spacing: 0; }

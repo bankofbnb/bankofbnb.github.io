@@ -635,6 +635,83 @@
     }
   });
 
+
+  // ---------- opening pep talk (visual only, reads the plan) ----------
+  let splashShownAt = 0, splashTimer = null, splashHeld = false, hiddenAt = 0;
+  function savingsAt(d) { const ev = events.filter(e => e.date <= d).slice(-1)[0]; return ev ? ev.savings : 0; }
+  const addDays = B.addDays;
+  function pepTalks() {
+    const t = today();
+    const names = Object.keys(plan.people || {});
+    const us = names.length === 2 ? names[0] + ' & ' + names[1] : 'You two';
+    const now = savingsAt(t);
+    const in30 = savingsAt(addDays(t, 30)), in60 = savingsAt(addDays(t, 60)), in90 = savingsAt(addDays(t, 90));
+    const first = events.find(e => e.kind !== 'note');
+    const daysIn = first ? -daysUntil(first.date) : 0;
+    const next = events.find(e => e.kind !== 'note' && e.date > t && e.steps.some(s => s.type === 'in'));
+    const list = [];
+    if (now > 0) list.push({ big: money(now), msg: 'saved together so far. That is so awesome, ' + us + '!' });
+    if (now > 0 && daysIn > 7) list.push({ big: money(now), msg: 'You started at $0 just ' + daysIn + ' days ago. Look how far you two have come.' });
+    if (in30 > now) list.push({ big: money(in30), msg: 'Keep going. In the next 30 days you’ll have about this much saved. That’s ' + money(in30 - now) + ' more than today.' });
+    if (in60 > now) list.push({ big: money(in60), msg: 'In less than 60 days, this could be your savings. Stick to the plan and it’s yours.' });
+    if (in90 > in60) list.push({ big: money(in90), msg: 'By ' + B.nice(addDays(t, 90), false) + ', you’re on track for this. Future you two say thank you.' });
+    if (next) { const n = daysUntil(next.date); list.push({ big: n === 1 ? 'Tomorrow' : n + ' days', msg: 'until ' + next.who + '’s next payday. One more step closer, together.' }); }
+    return list;
+  }
+  const PEP_WORDS = [
+    ['Keep going.', 'Small steps every payday add up to something big. Don’t stop now.'],
+    ['Never give up.', 'Some months are harder than others. You two are stronger than any one month.'],
+    ['Trust the journey.', 'You can’t see the whole road yet, but you’re on it, together.'],
+    ['This too shall pass.', 'Tough times are temporary. What you’re building together lasts.'],
+    ['It’s falling into place.', 'Maybe not all at once, but piece by piece, everything is coming together.'],
+    ['Better days are coming.', 'Things get better with time, and you’re giving them time. Keep the faith.'],
+    ['Stay grounded.', 'Whatever life throws at you, come back to the plan and to each other.'],
+    ['You’ve got this.', 'You’ve handled every hard thing so far. This one is no different.'],
+    ['Proud of you two.', 'Choosing the plan over the impulse takes strength. You do it every payday.'],
+    ['One day at a time.', 'You don’t have to fix everything today. Just do today’s steps.'],
+    ['Breathe.', 'Money stress is real, and so is your progress. Both can be true. You’re okay.'],
+    ['Team B&B.', 'Two people, one plan, one future. That’s the strongest bank there is.'],
+    ['Progress, not perfect.', 'An off week doesn’t undo your hard work. Just pick back up.'],
+    ['Stronger together.', 'Every rough patch you get through side by side makes you two even stronger.'],
+    ['The best is ahead.', 'The home, the trips, the peace of mind. You’re saving up for all of it.'],
+    ['Be patient.', 'Good things take time. Every dollar you save today is a gift to future you.'],
+    ['Keep pushing.', 'The hardest part is staying consistent, and look at you, still going.'],
+    ['Hope wins.', 'Hard seasons end. Spring always comes. Hold on, it’s getting better.']
+  ];
+  function pepPick() {
+    const nums = pepTalks();
+    const useNum = nums.length && Math.random() < 0.5;
+    const pool = useNum ? nums : PEP_WORDS.map(w => ({ big: w[0], msg: w[1], words: true }));
+    const key = useNum ? 'lastPepN' : 'lastPepW'; const last = LS.get(key, -1);
+    let i = Math.floor(Math.random() * pool.length); if (pool.length > 1 && i === last) i = (i + 1) % pool.length;
+    LS.set(key, i);
+    return pool[i];
+  }
+  function closeSplash() {
+    const el = $('#splash'); if (!el || el.hidden || el.classList.contains('out')) return;
+    clearTimeout(splashTimer); el.classList.add('out');
+    setTimeout(() => { el.hidden = true; el.classList.remove('out', 'held'); }, 450);
+  }
+  function showSplash() {
+    const el = $('#splash'); if (!el || !plan || !events.length || tab === 'setup') return;
+    const pick = pepPick();
+    const nm = Object.keys(plan.people || {}); $('#splashNames').textContent = nm.length === 2 ? nm[0] + ' & ' + nm[1] : 'You two'; const bg = $('#splashBig'); bg.textContent = pick.big; bg.classList.toggle('words', !!pick.words); $('#splashMsg').textContent = pick.msg;
+    $('#splashHint').textContent = 'Tap to keep this open';
+    splashHeld = false; el.classList.remove('out', 'held'); el.hidden = false;
+    const bar = $('#splashBar'); bar.style.animation = 'none'; void bar.offsetWidth; bar.style.animation = '';
+    splashShownAt = Date.now(); clearTimeout(splashTimer); splashTimer = setTimeout(closeSplash, 3000);
+  }
+  document.addEventListener('pointerdown', (e) => {
+    const el = $('#splash'); if (!el || el.hidden || !el.contains(e.target)) return;
+    e.preventDefault(); e.stopPropagation();
+    if (!splashHeld) { splashHeld = true; clearTimeout(splashTimer); el.classList.add('held'); $('#splashHint').textContent = 'Tap again to close'; }
+    else closeSplash();
+  }, true);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+    else if (hiddenAt && Date.now() - hiddenAt > 10 * 60000) showSplash();
+  });
+
   // keep both phones in sync
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && plan && !saving) load(true); });
   setInterval(() => { if (document.visibilityState === 'visible' && plan && !saving && $('#modal').hidden && (tab === 'today' || tab === 'plan' || tab === 'cards')) load(true); }, 90000);
@@ -642,5 +719,5 @@
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(() => refreshSub().then(() => { if (tab === 'settings') render(); })).catch(() => {});
 
   render();
-  load();
+  load().then(showSplash);
 })();
